@@ -11,7 +11,7 @@ await esbuild.build({
   target: "node20",
 });
 
-const { parseLog, parseLogLine } = await import(new URL("../.tmp-parser-test.mjs", import.meta.url));
+const { filterLogLines, parseLog, parseLogLine } = await import(new URL("../.tmp-parser-test.mjs", import.meta.url));
 
 function readFixture(name) {
   return fs.readFileSync(new URL(`../test-fixtures/${name}`, import.meta.url), "utf8");
@@ -54,6 +54,23 @@ const large = parseLog(largeLog);
 assert.equal(large.renderedLines.length, 10000);
 assert.equal(large.skippedLines, 5);
 assert.ok(large.warnings.some((warning) => warning.label === "Render cap"));
+
+// Filters must search all lines, not only the rendered ones (render cap).
+const tailErrorLog = Array.from({ length: 12000 }, (_, index) =>
+  index < 11000
+    ? `2026-06-07 20:57:00 INFO ok ${index}`
+    : `2026-06-07 20:57:00 ERROR boom ${index}`,
+).join("\n");
+const tailErrors = parseLog(tailErrorLog);
+assert.equal(tailErrors.renderedLines.filter((line) => line.severity === "error").length, 0);
+const errorMatches = filterLogLines(tailErrors.lines, { query: "", severity: "error", timestamp: "all" });
+assert.equal(errorMatches.length, 1000);
+assert.equal(errorMatches[0].lineNumber, 11001);
+const queryMatches = filterLogLines(tailErrors.lines, { query: "BOOM 11999", severity: "all", timestamp: "all" });
+assert.equal(queryMatches.length, 1);
+assert.equal(queryMatches[0].lineNumber, 12000);
+assert.equal(filterLogLines(tailErrors.lines, { query: "", severity: "all", timestamp: "all" }).length, 12000);
+assert.equal(filterLogLines(mixed.lines, { query: "", severity: "all", timestamp: "without-timestamp" }).length, 3);
 
 fs.rmSync(new URL("../.tmp-parser-test.mjs", import.meta.url));
 console.log("Log parser fixture tests passed.");

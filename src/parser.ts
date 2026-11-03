@@ -1,6 +1,14 @@
-const RENDER_LINE_LIMIT = 10000;
+export const RENDER_LINE_LIMIT = 10000;
 
 export type Severity = "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "unknown";
+export type TimestampFilter = "all" | "with-timestamp" | "without-timestamp";
+
+export interface LogLineFilters {
+  query: string;
+  severity: Severity | "all";
+  timestamp: TimestampFilter;
+}
+
 export type TimestampKind = "iso" | "datetime" | "life-os" | "epoch";
 
 export interface WarningItem {
@@ -219,4 +227,19 @@ function warningsFor(lines: ParsedLogLine[], skippedLines: number): WarningItem[
   }
 
   return warnings;
+}
+
+/**
+ * Filters all parsed lines (not only the rendered ones), so matches beyond
+ * the render cap are still found. Callers apply the render cap afterwards.
+ */
+export function filterLogLines(lines: ParsedLogLine[], filters: LogLineFilters): ParsedLogLine[] {
+  const query = filters.query.trim().toLowerCase();
+  return lines.filter((line) => {
+    if (filters.severity !== "all" && line.severity !== filters.severity) return false;
+    if (filters.timestamp === "with-timestamp" && line.timestamp === null) return false;
+    if (filters.timestamp === "without-timestamp" && line.timestamp !== null) return false;
+    if (!query) return true;
+    return line.raw.toLowerCase().includes(query);
+  });
 }

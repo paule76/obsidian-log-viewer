@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: the filter input no longer loses focus after each keystroke; filter changes re-render only the content area and no longer re-parse the file.
+- Fix: text, severity and timestamp filters now search the whole file instead of only the first 10,000 lines; the render cap is applied after filtering, with a note when more lines match.
+
 ## 0.1.1 - 2026-10-25
 
 - Cross-platform production build.

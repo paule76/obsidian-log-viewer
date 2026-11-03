@@ -6,7 +6,17 @@ import {
   WorkspaceLeaf,
   setIcon,
 } from "obsidian";
-import { ParsedLog, ParsedLogLine, Severity, WarningItem, parseLog } from "./parser";
+import {
+  LogLineFilters,
+  ParsedLog,
+  ParsedLogLine,
+  RENDER_LINE_LIMIT,
+  Severity,
+  TimestampFilter,
+  WarningItem,
+  filterLogLines,
+  parseLog,
+} from "./parser";
 
 const VIEW_TYPE_LOG_VIEWER = "log-viewer";
 const LOG_EXTENSIONS = ["log"];
@@ -22,7 +32,6 @@ const SEVERITY_OPTIONS: Array<Severity | "all"> = [
 ];
 
 type ViewMode = "log" | "source";
-type TimestampFilter = "all" | "with-timestamp" | "without-timestamp";
 
 export default class LogViewerPlugin extends Plugin {
   async onload(): Promise<void> {
@@ -59,6 +68,8 @@ class LogViewerView extends TextFileView {
   private filterValue = "";
   private severityFilter: Severity | "all" = "all";
   private timestampFilter: TimestampFilter = "all";
+  private parsed: ParsedLog | null = null;
+  private bodyEl: HTMLElement | null = null;
 
   constructor(leaf: WorkspaceLeaf) {
     super(leaf);
@@ -78,6 +89,7 @@ class LogViewerView extends TextFileView {
 
   setViewData(data: string): void {
     this.data = data;
+    this.parsed = parseLog(data);
     this.render();
   }
 
@@ -87,6 +99,8 @@ class LogViewerView extends TextFileView {
 
   clear(): void {
     this.data = "";
+    this.parsed = null;
+    this.bodyEl = null;
     this.contentEl.empty();
   }
 
@@ -99,6 +113,20 @@ class LogViewerView extends TextFileView {
     this.renderTitle(header);
     this.renderToolbar(header);
 
+    this.bodyEl = container.createDiv({ cls: "log-viewer__body" });
+    this.renderBody();
+  }
+
+  /**
+   * Re-renders only the content below the toolbar. Filter changes call this
+   * instead of render(), so the search input keeps focus and the file is not
+   * re-parsed on every keystroke.
+   */
+  private renderBody(): void {
+    const container = this.bodyEl;
+    if (!container) return;
+    container.empty();
+
     if (!this.file) {
       renderMessage(container, "No log file is attached to this viewer.");
       return;
@@ -109,7 +137,7 @@ class LogViewerView extends TextFileView {
       return;
     }
 
-    const parsed = parseLog(this.data);
+    const parsed = this.parsed ?? (this.parsed = parseLog(this.data));
     renderSummary(container, parsed);
     renderWarnings(container, parsed.warnings);
 
@@ -158,7 +186,7 @@ class LogViewerView extends TextFileView {
     });
     searchInput.addEventListener("input", () => {
       this.filterValue = searchInput.value;
-      this.render();
+      this.renderBody();
     });
 
     const severitySelect = toolbar.createEl("select", {
@@ -174,7 +202,7 @@ class LogViewerView extends TextFileView {
     severitySelect.value = this.severityFilter;
     severitySelect.addEventListener("change", () => {
       this.severityFilter = severitySelect.value as Severity | "all";
-      this.render();
+      this.renderBody();
     });
 
     const timestampSelect = toolbar.createEl("select", {
@@ -191,7 +219,7 @@ class LogViewerView extends TextFileView {
     timestampSelect.value = this.timestampFilter;
     timestampSelect.addEventListener("change", () => {
       this.timestampFilter = timestampSelect.value as TimestampFilter;
-      this.render();
+      this.renderBody();
     });
 
     const modeGroup = toolbar.createDiv({
@@ -226,6 +254,7 @@ class LogViewerView extends TextFileView {
 
     try {
       this.data = await this.app.vault.read(this.file);
+      this.parsed = parseLog(this.data);
       this.render();
     } catch (error) {
       this.contentEl.empty();
@@ -281,13 +310,21 @@ function renderWarnings(parent: HTMLElement, warnings: WarningItem[]): void {
 function renderLog(
   parent: HTMLElement,
   parsed: ParsedLog,
-  filters: { query: string; severity: Severity | "all"; timestamp: TimestampFilter },
+  filters: LogLineFilters,
 ): void {
-  const lines = filterLines(parsed.renderedLines, filters);
+  const matching = filterLogLines(parsed.lines, filters);
 
-  if (lines.length === 0) {
+  if (matching.length === 0) {
     renderMessage(parent, "No log lines match the current filters.");
     return;
+  }
+
+  const lines = matching.slice(0, RENDER_LINE_LIMIT);
+  if (matching.length > lines.length) {
+    renderMessage(
+      parent,
+      `Showing the first ${lines.length} of ${matching.length} matching lines. Narrow the filter to see the rest.`,
+    );
   }
 
   const wrap = parent.createDiv({ cls: "log-viewer__table-wrap" });
@@ -321,20 +358,6 @@ function renderLog(
       cls: "log-viewer__message-cell",
       text: line.message || line.raw,
     });
-  });
-}
-
-function filterLines(
-  lines: ParsedLogLine[],
-  filters: { query: string; severity: Severity | "all"; timestamp: TimestampFilter },
-): ParsedLogLine[] {
-  const query = filters.query.trim().toLowerCase();
-  return lines.filter((line) => {
-    if (filters.severity !== "all" && line.severity !== filters.severity) return false;
-    if (filters.timestamp === "with-timestamp" && line.timestamp === null) return false;
-    if (filters.timestamp === "without-timestamp" && line.timestamp !== null) return false;
-    if (!query) return true;
-    return line.raw.toLowerCase().includes(query);
   });
 }
 
